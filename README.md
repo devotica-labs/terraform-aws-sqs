@@ -90,8 +90,162 @@ make readme    # regenerate the terraform-docs block below
 ```
 
 <!-- BEGIN_TF_DOCS -->
-<!-- terraform-docs regenerates this block via `make readme` / CI. Inputs and
-     outputs are documented in variables.tf and outputs.tf. -->
+
+
+## Usage
+
+### Basic
+
+```hcl
+# ---------------------------------------------------------------------------
+# Provider block — CI-friendly skip flags + non-AWS-shaped placeholder creds.
+# ---------------------------------------------------------------------------
+provider "aws" {
+  region                      = "ap-south-1"
+  access_key                  = "not-a-real-aws-key"
+  secret_key                  = "not-a-real-aws-secret"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
+# Uses local path during development.
+# Change to Registry source after first release:
+#   source  = "devotica-labs/sqs/aws"
+#   version = "~> 0.1"
+
+module "sqs" {
+  source = "../.."
+
+  # Queue name composes to: dvtca-sandbox-events
+  namespace = "dvtca"
+  stage     = "sandbox"
+  name      = "events"
+
+  # A standard queue with SQS-managed SSE (fintech default) and a dead-letter
+  # queue that captures messages after 5 failed receives. Visibility timeout
+  # (30s) and retention (4 days) come from the module defaults.
+  max_receive_count = 5
+
+  tags = {
+    Environment = "sandbox"
+    Project     = "terraform-aws-sqs"
+    Owner       = "platform@devotica.com"
+    CostCenter  = "PLATFORM-OSS"
+    ManagedBy   = "Terraform"
+    Repo        = "https://github.com/devotica-labs/terraform-aws-sqs"
+  }
+}
+```
+
+### Complete
+
+```hcl
+# ---------------------------------------------------------------------------
+# Provider block — CI-friendly skip flags + non-AWS-shaped placeholder creds.
+# ---------------------------------------------------------------------------
+provider "aws" {
+  region                      = "ap-south-1"
+  access_key                  = "not-a-real-aws-key"
+  secret_key                  = "not-a-real-aws-secret"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
+# A FIFO queue for an ordered, exactly-once payments pipeline: SSE-KMS with a
+# customer-managed key, a dead-letter queue after 5 failed receives, and a
+# queue policy that grants a producer and a consumer role access while denying
+# any non-TLS request.
+module "sqs" {
+  source = "../.."
+
+  # Queue name composes to: dvtca-prod-payments.fifo
+  namespace = "dvtca"
+  stage     = "prod"
+  name      = "payments"
+
+  fifo_queue = true
+
+  # Customer-managed KMS key instead of the SQS-managed SSE default.
+  kms_master_key_id = "arn:aws:kms:ap-south-1:111122223333:key/00000000-0000-0000-0000-000000000000"
+
+  visibility_timeout_seconds = 60
+  message_retention_seconds  = 1209600 # 14 days
+  delay_seconds              = 5
+
+  # Dead-letter queue after 5 failed receives.
+  max_receive_count = 5
+
+  # Producer (CI/service role) and consumer (worker role) get Send/Receive; all
+  # non-TLS access is denied by the generated policy.
+  policy_principals = [
+    "arn:aws:iam::111122223333:role/payments-producer",
+    "arn:aws:iam::444455556666:role/payments-consumer",
+  ]
+
+  tags = {
+    Environment = "prod"
+    Project     = "terraform-aws-sqs"
+    Owner       = "platform@devotica.com"
+    CostCenter  = "PLATFORM-OSS"
+    ManagedBy   = "Terraform"
+    Repo        = "https://github.com/devotica-labs/terraform-aws-sqs"
+  }
+}
+```
+
+## Requirements
+
+| Name | Version |
+|------|---------|
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.7.0, < 2.0.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | ~> 6.44 |
+## Providers
+
+| Name | Version |
+|------|---------|
+| <a name="provider_aws"></a> [aws](#provider\_aws) | ~> 6.44 |
+## Resources
+
+| Name | Type |
+|------|------|
+| [aws_sqs_queue.dlq](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/sqs_queue) | resource |
+| [aws_sqs_queue.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/sqs_queue) | resource |
+| [aws_sqs_queue_policy.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/sqs_queue_policy) | resource |
+| [aws_sqs_queue_redrive_allow_policy.dlq](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/sqs_queue_redrive_allow_policy) | resource |
+## Inputs
+
+| Name | Description | Type | Default | Required |
+|------|-------------|------|---------|:--------:|
+| <a name="input_attributes"></a> [attributes](#input\_attributes) | Additional attributes appended to the id (e.g. ["workers"]). | `list(string)` | `[]` | no |
+| <a name="input_delay_seconds"></a> [delay\_seconds](#input\_delay\_seconds) | Delivery delay applied to every message on the queue (0–900 seconds). | `number` | `0` | no |
+| <a name="input_delimiter"></a> [delimiter](#input\_delimiter) | Delimiter joining the id segments. | `string` | `"-"` | no |
+| <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to make this module a no-op (create nothing). | `bool` | `true` | no |
+| <a name="input_environment"></a> [environment](#input\_environment) | Environment segment (e.g. a short region code). | `string` | `null` | no |
+| <a name="input_fifo_queue"></a> [fifo\_queue](#input\_fifo\_queue) | Create a FIFO queue (exactly-once, ordered) instead of a standard queue. When true the queue name gets the required `.fifo` suffix and content-based deduplication is enabled. | `bool` | `false` | no |
+| <a name="input_id_length_limit"></a> [id\_length\_limit](#input\_id\_length\_limit) | Truncate the composed id to at most this many characters. 0 means no limit. | `number` | `0` | no |
+| <a name="input_kms_master_key_id"></a> [kms\_master\_key\_id](#input\_kms\_master\_key\_id) | KMS key id / alias / ARN used for SSE-KMS encryption. Null (default) uses SQS-managed SSE (SSE-SQS). Mutually exclusive with SSE-SQS: setting a key switches the queue to KMS. | `string` | `null` | no |
+| <a name="input_label_order"></a> [label\_order](#input\_label\_order) | Order of the label segments used to build the id. Allowed keys: namespace, environment, stage, name, attributes. | `list(string)` | <pre>[<br/>  "namespace",<br/>  "environment",<br/>  "stage",<br/>  "name",<br/>  "attributes"<br/>]</pre> | no |
+| <a name="input_label_value_case"></a> [label\_value\_case](#input\_label\_value\_case) | Case applied to the composed id: lower, upper, or none. | `string` | `"lower"` | no |
+| <a name="input_max_receive_count"></a> [max\_receive\_count](#input\_max\_receive\_count) | Number of receives after which a message is moved to the dead-letter queue. 0 (default) disables the DLQ; any value > 0 creates a DLQ and wires the main queue's redrive policy to it. | `number` | `0` | no |
+| <a name="input_message_retention_seconds"></a> [message\_retention\_seconds](#input\_message\_retention\_seconds) | How long a message is retained if not deleted (60–1209600). Default 345600 = 4 days. | `number` | `345600` | no |
+| <a name="input_name"></a> [name](#input\_name) | Solution / base name (e.g. "app"). | `string` | `null` | no |
+| <a name="input_namespace"></a> [namespace](#input\_namespace) | Namespace / org prefix (e.g. "dvtca"). | `string` | `null` | no |
+| <a name="input_policy_principals"></a> [policy\_principals](#input\_policy\_principals) | IAM principal ARNs granted sqs:SendMessage / sqs:ReceiveMessage on the queue via a queue policy. When non-empty a policy is attached that also denies any request made without TLS (aws:SecureTransport=false). Empty (default) attaches no queue policy. | `list(string)` | `[]` | no |
+| <a name="input_regex_replace_chars"></a> [regex\_replace\_chars](#input\_regex\_replace\_chars) | Regex (in /.../ form) of characters stripped from each id segment. | `string` | `"/[^-a-zA-Z0-9]/"` | no |
+| <a name="input_stage"></a> [stage](#input\_stage) | Stage / account segment (e.g. "prod"). | `string` | `null` | no |
+| <a name="input_tags"></a> [tags](#input\_tags) | Additional tags merged onto every taggable resource. | `map(string)` | `{}` | no |
+| <a name="input_visibility_timeout_seconds"></a> [visibility\_timeout\_seconds](#input\_visibility\_timeout\_seconds) | Time a message stays invisible to other consumers after being received (0–43200). | `number` | `30` | no |
+## Outputs
+
+| Name | Description |
+|------|-------------|
+| <a name="output_dlq_arn"></a> [dlq\_arn](#output\_dlq\_arn) | ARN of the dead-letter queue, or null when no DLQ is created. |
+| <a name="output_dlq_url"></a> [dlq\_url](#output\_dlq\_url) | URL of the dead-letter queue, or null when no DLQ is created. |
+| <a name="output_queue_arn"></a> [queue\_arn](#output\_queue\_arn) | ARN of the main SQS queue. |
+| <a name="output_queue_name"></a> [queue\_name](#output\_queue\_name) | Name of the main SQS queue (includes the .fifo suffix for FIFO queues). |
+| <a name="output_queue_url"></a> [queue\_url](#output\_queue\_url) | URL of the main SQS queue (the send/receive endpoint). |
 <!-- END_TF_DOCS -->
 
 ## License
